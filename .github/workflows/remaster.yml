@@ -16,7 +16,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y xorriso p7zip-full cpio xz-utils gzip lz4 zstd file wget binutils
+          sudo apt-get install -y xorriso p7zip-full cpio xz-utils gzip lz4 zstd file wget binutils grub-pc-bin grub-efi-amd64-bin grub-common mtools
 
       - name: Fetch palen1x ISO + our LuigiOS files
         run: |
@@ -54,10 +54,15 @@ jobs:
           if [ "$pad" -gt 0 ]; then head -c "$pad" /dev/zero >> initramfs.new.xz; fi
           cat extra.cpio >> initramfs.new.xz
           ls -l isox/boot/initramfs.xz initramfs.new.xz
-          # Replace the initramfs inside the ISO, keeping the original boot setup (BIOS + EFI)
-          xorriso -indev palen1x.iso -outdev LuigiOS-palen1x.iso \
-            -boot_image any keep \
-            -map "$ROOT/initramfs.new.xz" /boot/initramfs.xz
+          # Clean-extract the ISO filesystem, swap in our initramfs, and rebuild with grub-mkrescue
+          # (lays down the correct BIOS+EFI boot structure, unlike xorriso -map which hung).
+          rm -rf isoroot && mkdir isoroot
+          xorriso -osirrox on -indev palen1x.iso -extract / isoroot 2>/dev/null
+          chmod -R u+w isoroot
+          ls -la isoroot/boot/
+          cp initramfs.new.xz isoroot/boot/initramfs.xz
+          echo "=== grub.cfg (so we know the boot entry) ==="; cat isoroot/boot/grub/grub.cfg 2>/dev/null | head -40 || true
+          grub-mkrescue -o LuigiOS-palen1x.iso isoroot
           ls -lh LuigiOS-palen1x.iso
           echo "APPENDED LuigiOS to /luigios/ — boot with: palera1n -k /luigios/Pongo.bin -p"
 
