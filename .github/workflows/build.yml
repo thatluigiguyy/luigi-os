@@ -1,0 +1,72 @@
+name: build-luigios
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout our module
+        uses: actions/checkout@v4
+
+      - name: Install clang + make
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-13 llvm-13 lld-13 make git curl gnupg
+
+      - name: Install Apple linker (ld64 + cctools) from checkra1n repo
+        run: |
+          curl -fsSL https://assets.checkra.in/debian/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/checkra1n.gpg
+          echo 'deb [signed-by=/usr/share/keyrings/checkra1n.gpg] https://assets.checkra.in/debian /' | sudo tee /etc/apt/sources.list.d/checkra1n.list
+          sudo apt-get update
+          sudo apt-get install -y ld64 cctools-strip
+
+      - name: Clone PongoOS
+        run: git clone --recursive https://github.com/checkra1n/pongoOS.git
+
+      - name: Add the LuigiOS module into the PongoOS tree
+        run: |
+          mkdir -p pongoOS/example/luigios
+          cp module/main.c pongoOS/example/luigios/
+          cp module/Makefile pongoOS/example/luigios/
+
+      - name: Build PongoOS kernel (this builds newlib too)
+        run: |
+          cd pongoOS
+          make all EMBEDDED_CC=clang-13 EMBEDDED_AR=llvm-ar-13 EMBEDDED_RANLIB=llvm-ranlib-13
+
+      - name: Build the LuigiOS module
+        run: |
+          cd pongoOS/example/luigios
+          make all EMBEDDED_CC=clang-13
+
+      - name: List what we built
+        run: |
+          echo "--- PongoOS build ---"; ls -lh pongoOS/build || true
+          echo "--- LuigiOS module ---"; ls -lh pongoOS/example/luigios/build || true
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: LuigiOS
+          path: |
+            pongoOS/build/Pongo.bin
+            pongoOS/build/PongoConsolidated.bin
+            pongoOS/example/luigios/build/luigios
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: LuigiOS (latest)
+          files: |
+            pongoOS/build/Pongo.bin
+            pongoOS/build/PongoConsolidated.bin
+            pongoOS/example/luigios/build/luigios
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
