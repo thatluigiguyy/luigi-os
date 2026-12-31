@@ -40,17 +40,9 @@ jobs:
           cd pongoOS
           # Re-enable LTO (point ld64 at the matching libLTO) and optimize for size,
           # so Pongo.bin fits under palera1n's 0x7fe00 (523776-byte) upload limit.
-          export LD_LIBRARY_PATH=/usr/lib/llvm-13/lib:/usr/lib/x86_64-linux-gnu:$LD_LIBRARY_PATH
-          LTOLIB=$(find /usr/lib -name 'libLTO.so*' 2>/dev/null | head -1); echo "libLTO=$LTOLIB"
-          if make all EMBEDDED_CC=clang-13 EMBEDDED_AR=llvm-ar-13 EMBEDDED_RANLIB=llvm-ranlib-13 \
-               EMBEDDED_CFLAGS="-Wno-error -Oz -Wl,-lto_library,$LTOLIB"; then
-            echo "=== LTO+Oz build OK ==="
-          else
-            echo "=== LTO link failed, rebuilding -Oz without LTO ==="
-            make clean || true
-            make all EMBEDDED_CC=clang-13 EMBEDDED_AR=llvm-ar-13 EMBEDDED_RANLIB=llvm-ranlib-13 \
-              EMBEDDED_CFLAGS="-Wno-error -Oz -fno-lto"
-          fi
+          # -Oz for size, drop unwind/exception tables and compiler ident (dead weight on bare metal)
+          make all EMBEDDED_CC=clang-13 EMBEDDED_AR=llvm-ar-13 EMBEDDED_RANLIB=llvm-ranlib-13 \
+            EMBEDDED_CFLAGS="-Wno-error -fno-lto -Oz -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-exceptions -fno-ident -fomit-frame-pointer"
           echo "=== Pongo.bin size (must be <= 523776) ==="
           ls -l build/Pongo.bin
           python3 -c "import os;s=os.path.getsize('build/Pongo.bin');print(s,'bytes',' OK' if s<=0x7fe00 else ' STILL TOO BIG by '+str(s-0x7fe00))"
