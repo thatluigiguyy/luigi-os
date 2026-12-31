@@ -36,29 +36,30 @@ jobs:
           echo "--- file types + sizes ---"
           find isox -type f -printf '%s\t%p\n' | sort -n | while read sz p; do printf '%10s  %-45s  %s\n' "$sz" "$p" "$(file -b "$p")"; done
 
-      - name: Inject LuigiOS into the initramfs and rebuild the ISO
+      - name: Append LuigiOS to the initramfs (leave palen1x untouched) and rebuild ISO
         run: |
           set -ex
           ROOT=$(pwd)
-          # Known from the map: rootfs is /boot/initramfs.xz (XZ-compressed cpio, Alpine)
-          sudo rm -rf rfs && sudo mkdir rfs
-          # unpack as root (preserves device nodes/permissions)
-          sudo sh -c "cd '$ROOT/rfs' && xz -dc '$ROOT/isox/boot/initramfs.xz' | cpio -idm"
-          # bake our files into /luigios (won't be shadowed by a tmpfs on /tmp)
-          sudo mkdir -p rfs/luigios
-          sudo cp Pongo.bin rfs/luigios/Pongo.bin
-          sudo cp luigios   rfs/luigios/luigios
-          sudo ls -l rfs/luigios/
-          # repack cpio (newc) as root, recompress xz with crc32 to match the kernel's expectation
-          # recompress with gzip (kernel auto-detects by magic bytes; avoids xz dict-size hangs)
-          sudo sh -c "cd '$ROOT/rfs' && find . -print0 | cpio --null -o -H newc | gzip -9 > '$ROOT/initramfs.new.xz'"
+          # Build a tiny extra cpio holding just our files under /luigios
+          mkdir -p extra/luigios
+          cp Pongo.bin extra/luigios/Pongo.bin
+          cp luigios   extra/luigios/luigios
+          ( cd extra && find . -print0 | cpio --null -o -H newc ) > extra.cpio
+          ls -l extra.cpio
+          # Keep the ORIGINAL initramfs 100% intact; append our cpio segment.
+          # The kernel extracts the original rootfs, then extracts ours on top (standard concatenation).
+          cp isox/boot/initramfs.xz initramfs.new.xz
+          # pad original to a 4-byte boundary before appending (kernel aligns segments to 4 bytes)
+          sz=$(stat -c %s initramfs.new.xz); pad=$(( (4 - (sz % 4)) % 4 ))
+          if [ "$pad" -gt 0 ]; then head -c "$pad" /dev/zero >> initramfs.new.xz; fi
+          cat extra.cpio >> initramfs.new.xz
           ls -l isox/boot/initramfs.xz initramfs.new.xz
-          # replace the initramfs inside the ISO, keeping the original boot setup (BIOS + EFI)
+          # Replace the initramfs inside the ISO, keeping the original boot setup (BIOS + EFI)
           xorriso -indev palen1x.iso -outdev LuigiOS-palen1x.iso \
             -boot_image any keep \
             -map "$ROOT/initramfs.new.xz" /boot/initramfs.xz
           ls -lh LuigiOS-palen1x.iso
-          echo "BAKED LuigiOS into /luigios/ — boot with: palera1n -k /luigios/Pongo.bin -p"
+          echo "APPENDED LuigiOS to /luigios/ — boot with: palera1n -k /luigios/Pongo.bin -p"
 
       - name: Publish remastered ISO
         if: hashFiles('LuigiOS-palen1x.iso') != ''
