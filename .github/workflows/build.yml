@@ -38,12 +38,12 @@ jobs:
       - name: Build PongoOS kernel (this builds newlib too)
         run: |
           cd pongoOS
-          make all EMBEDDED_CC=clang-13 EMBEDDED_AR=llvm-ar-13 EMBEDDED_RANLIB=llvm-ranlib-13 EMBEDDED_CFLAGS='-Wno-error'
+          make all EMBEDDED_CC=clang-13 EMBEDDED_AR=llvm-ar-13 EMBEDDED_RANLIB=llvm-ranlib-13 EMBEDDED_CFLAGS='-Wno-error -fno-lto'
 
       - name: Build the LuigiOS module
         run: |
           cd pongoOS/example/luigios
-          make all EMBEDDED_CC=clang-13 EMBEDDED_CFLAGS='-Wno-error'
+          make all EMBEDDED_CC=clang-13 EMBEDDED_CFLAGS='-Wno-error -fno-lto'
 
       - name: List what we built
         run: |
