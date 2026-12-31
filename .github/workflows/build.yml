@@ -38,7 +38,16 @@ jobs:
       - name: Build PongoOS kernel (this builds newlib too)
         run: |
           cd pongoOS
-          make all EMBEDDED_CC=clang-13 EMBEDDED_AR=llvm-ar-13 EMBEDDED_RANLIB=llvm-ranlib-13 EMBEDDED_CFLAGS='-Wno-error -fno-lto'
+          # Re-enable LTO (point ld64 at the matching libLTO) and optimize for size,
+          # so Pongo.bin fits under palera1n's 0x7fe00 (523776-byte) upload limit.
+          LTOLIB=$(find /usr/lib -name 'libLTO.so*' 2>/dev/null | head -1); echo "libLTO=$LTOLIB"
+          make all EMBEDDED_CC=clang-13 EMBEDDED_AR=llvm-ar-13 EMBEDDED_RANLIB=llvm-ranlib-13 \
+            EMBEDDED_CFLAGS="-Wno-error -Os -Wl,-lto_library,$LTOLIB" || \
+          make all EMBEDDED_CC=clang-13 EMBEDDED_AR=llvm-ar-13 EMBEDDED_RANLIB=llvm-ranlib-13 \
+            EMBEDDED_CFLAGS="-Wno-error -Os -fno-lto"
+          echo "=== Pongo.bin size (must be <= 523776) ==="
+          ls -l build/Pongo.bin
+          python3 -c "import os;s=os.path.getsize('build/Pongo.bin');print(s,'bytes',' OK' if s<=0x7fe00 else ' STILL TOO BIG by '+str(s-0x7fe00))"
 
       - name: Build the LuigiOS module
         run: |
