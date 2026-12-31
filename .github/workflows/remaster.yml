@@ -50,7 +50,8 @@ jobs:
           sudo cp luigios   rfs/luigios/luigios
           sudo ls -l rfs/luigios/
           # repack cpio (newc) as root, recompress xz with crc32 to match the kernel's expectation
-          sudo sh -c "cd '$ROOT/rfs' && find . -print0 | cpio --null -o -H newc | xz -9 -e --check=crc32 > '$ROOT/initramfs.new.xz'"
+          # recompress with gzip (kernel auto-detects by magic bytes; avoids xz dict-size hangs)
+          sudo sh -c "cd '$ROOT/rfs' && find . -print0 | cpio --null -o -H newc | gzip -9 > '$ROOT/initramfs.new.xz'"
           ls -l isox/boot/initramfs.xz initramfs.new.xz
           # replace the initramfs inside the ISO, keeping the original boot setup (BIOS + EFI)
           xorriso -indev palen1x.iso -outdev LuigiOS-palen1x.iso \
