@@ -1,0 +1,98 @@
+name: remaster-palen1x
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/remaster.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  remaster:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xorriso p7zip-full cpio xz-utils gzip lz4 zstd file wget binutils
+
+      - name: Fetch palen1x ISO + our LuigiOS files
+        run: |
+          wget -q -O palen1x.iso https://github.com/palera1n/palen1x/releases/download/v2.4/palen1x-v2.4-x86_64.iso
+          wget -q -O Pongo.bin   https://github.com/thatluigiguyy/luigi-os/releases/download/latest/Pongo.bin
+          wget -q -O luigios     https://github.com/thatluigiguyy/luigi-os/releases/download/latest/luigios
+          ls -lh
+
+      - name: Map the ISO structure
+        run: |
+          echo "===== ISO file listing ====="
+          xorriso -indev palen1x.iso -find / -type f 2>/dev/null || true
+          echo "===== extract to inspect ====="
+          mkdir isox && cd isox && 7z x ../palen1x.iso >/dev/null 2>&1; cd ..
+          echo "--- tree ---"
+          find isox -maxdepth 4 | sort
+          echo "--- file types + sizes ---"
+          find isox -type f -printf '%s\t%p\n' | sort -n | while read sz p; do printf '%10s  %-45s  %s\n' "$sz" "$p" "$(file -b "$p")"; done
+
+      - name: Try to inject our files into the rootfs and rebuild
+        run: |
+          set -x
+          # Heuristic: the rootfs is the largest file whose type is a cpio archive or a compressed blob.
+          CAND=$(find isox -type f -printf '%s\t%p\n' | sort -rn | head -8 | cut -f2)
+          echo "candidates (largest first):"; echo "$CAND"
+          ROOTFS=""
+          for f in $CAND; do
+            t=$(file -b "$f")
+            echo "check $f -> $t"
+            case "$t" in
+              *cpio*|*gzip*|*XZ*|*LZ4*|*Zstandard*|*ASCII\ cpio*|*"ext"*filesystem*|*Squashfs*) ROOTFS="$f"; break;;
+            esac
+          done
+          echo "ROOTFS picked: $ROOTFS"
+          if [ -z "$ROOTFS" ]; then echo "could not pick rootfs automatically — see the map above"; exit 0; fi
+
+          mkdir work && cp "$ROOTFS" work/blob && cd work
+          T=$(file -b blob)
+          # decompress into cpio if needed
+          if echo "$T" | grep -qi gzip; then gzip -dc blob > rootfs.cpio; COMP=gzip;
+          elif echo "$T" | grep -qi XZ; then xz -dc blob > rootfs.cpio; COMP=xz;
+          elif echo "$T" | grep -qi LZ4; then lz4 -dc blob > rootfs.cpio; COMP=lz4;
+          elif echo "$T" | grep -qi Zstandard; then zstd -dc blob > rootfs.cpio; COMP=zstd;
+          elif echo "$T" | grep -qi cpio; then cp blob rootfs.cpio; COMP=none;
+          else echo "rootfs is not a cpio initramfs (maybe squashfs) — type: $T"; echo "SQUASHFS_OR_OTHER"; exit 0; fi
+          echo "compression: $COMP"
+
+          # unpack cpio, add our files under /tmp, repack
+          mkdir rfs && cd rfs && cpio -idm < ../rootfs.cpio 2>/dev/null; cd ..
+          mkdir -p rfs/tmp
+          cp ../Pongo.bin rfs/tmp/Pongo.bin
+          cp ../luigios   rfs/tmp/luigios
+          echo "injected:"; ls -l rfs/tmp/
+          cd rfs && find . | cpio -o -H newc 2>/dev/null > ../rootfs.new.cpio; cd ..
+          case "$COMP" in
+            gzip) gzip -9 -c rootfs.new.cpio > blob.new;;
+            xz)   xz -9 -c --check=crc32 rootfs.new.cpio > blob.new;;
+            lz4)  lz4 -9 -c rootfs.new.cpio > blob.new;;
+            zstd) zstd -19 -c rootfs.new.cpio > blob.new;;
+            none) cp rootfs.new.cpio blob.new;;
+          esac
+          ls -l blob blob.new
+          cd ..
+
+          # path of ROOTFS inside the ISO (strip isox/ prefix)
+          ISOPATH="/${ROOTFS#isox/}"
+          echo "replacing $ISOPATH inside ISO"
+          xorriso -indev palen1x.iso -outdev LuigiOS-palen1x.iso -boot_image any keep -map work/blob.new "$ISOPATH" -commit
+          ls -lh LuigiOS-palen1x.iso
+
+      - name: Publish remastered ISO
+        if: hashFiles('LuigiOS-palen1x.iso') != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: iso
+          name: LuigiOS bootable ISO
+          files: LuigiOS-palen1x.iso
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
